@@ -166,6 +166,73 @@ function importWords(){let text=document.getElementById('bulkText').value.trim()
 function confirmImport(setId){let added=0;importDraft.forEach((x,i)=>{let en=document.getElementById('draftEn'+i)?.value.trim(),ru=document.getElementById('draftRu'+i)?.value.trim();if(en&&ru&&addWord(en,ru,'',setId))added++});saveData();document.getElementById('importPreview').innerHTML='';document.getElementById('bulkText').value='';document.getElementById('importNewSet').value='';showToast('Добавлено карточек: '+added)}
 document.getElementById('todayDate').textContent=new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long'}).format(new Date());
 renderAll();
+  /* ===== GPT-импорт с фото ===== */
+(function(){
+  const notice=document.querySelector('#page-scanner .notice');
+  if(notice){
+    notice.insertAdjacentHTML('beforebegin','<div class="field"><label>Код доступа к GPT</label><input class="input" type="password" id="accessCode" placeholder="Твой VOCABULARY_ACCESS_CODE" autocomplete="off"></div>');
+    notice.textContent='Фото сжимается, отправляется на твой сервер, а оттуда в GPT, который находит слова и переводы. Проверь карточки перед сохранением. Код доступа хранится только в этом браузере.';
+  }
+  const field=document.getElementById('accessCode');
+  if(field) field.value=localStorage.getItem('vocabulary_access_code')||'';
+  const b=document.getElementById('ocrButton');
+  if(b) b.textContent='Распознать через GPT';
+})();
+
+function compressImage(file,maxSide=1600,quality=0.85){
+  return new Promise((resolve,reject)=>{
+    const img=new Image(),url=URL.createObjectURL(file);
+    img.onload=()=>{
+      const scale=Math.min(1,maxSide/Math.max(img.width,img.height));
+      const c=document.createElement('canvas');
+      c.width=Math.round(img.width*scale);
+      c.height=Math.round(img.height*scale);
+      c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg',quality));
+    };
+    img.onerror=()=>{URL.revokeObjectURL(url);reject(new Error('не удалось открыть фото'))};
+    img.src=url;
+  });
+}
+
+async function runOCR(){
+  const file=document.getElementById('imageInput').files[0];
+  if(!file) return;
+  const code=document.getElementById('accessCode').value.trim();
+  if(!code) return showToast('Введи код доступа');
+  const btn=document.getElementById('ocrButton');
+  btn.disabled=true;
+  btn.textContent='GPT читает фото…';
+  try{
+    const image=await compressImage(file);
+    const r=await fetch('/api/scan',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','x-access-code':code},
+      body:JSON.stringify({image})
+    });
+    const j=await r.json().catch(()=>({}));
+    if(r.status===401){
+      localStorage.removeItem('vocabulary_access_code');
+      showToast('Неверный код доступа');
+      return;
+    }
+    if(!r.ok) throw new Error(j.error||'ошибка сервера');
+    localStorage.setItem('vocabulary_access_code',code);
+    const cards=j.cards||[];
+    if(!cards.length){
+      showToast('Слова не найдены. Попробуй более чёткое фото.');
+      return;
+    }
+    document.getElementById('bulkText').value=cards.map(c=>c.word+' — '+c.translation).join('\n');
+    showToast('Найдено слов: '+cards.length+'. Проверь и нажми «Подготовить карточки»');
+  }catch(e){
+    showToast('Не удалось распознать: '+e.message);
+  }finally{
+    btn.disabled=false;
+    btn.textContent='Распознать через GPT';
+  }
+}
 </script>
 </body>
 </html>
